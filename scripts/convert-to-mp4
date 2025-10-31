@@ -1,0 +1,96 @@
+#!/bin/bash
+# WebM to MP4 Converter Script
+# This script converts selected WebM files to MP4 format
+# It appears in the right-click context menu under "Scripts"
+
+# Check if ffmpeg is installed
+if ! command -v ffmpeg &> /dev/null; then
+    notify-send "Conversion Error" "ffmpeg is not installed. Please install it with: sudo apt install ffmpeg" -u critical
+    exit 1
+fi
+
+# Check if files were selected
+if [ -z "$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS" ]; then
+    notify-send "Conversion Error" "No files selected" -u critical
+    exit 1
+fi
+
+# Count files to convert
+file_count=0
+IFS=$'\n'
+for file_path in $NAUTILUS_SCRIPT_SELECTED_FILE_PATHS; do
+    if [[ "${file_path##*.}" == "webm" ]]; then
+        ((file_count++))
+    fi
+done
+
+# Check if any WebM files were selected
+if [ $file_count -eq 0 ]; then
+    notify-send "Conversion Warning" "No WebM files selected" -u normal
+    exit 0
+fi
+
+# Send initial notification
+if [ $file_count -eq 1 ]; then
+    notify-send "WebM Converter" "Converting 1 file to MP4..." -i video-x-generic
+else
+    notify-send "WebM Converter" "Converting $file_count files to MP4..." -i video-x-generic
+fi
+
+# Conversion counters
+successful=0
+failed=0
+
+# Process each selected file
+for file_path in $NAUTILUS_SCRIPT_SELECTED_FILE_PATHS; do
+    # Skip if not a WebM file
+    if [[ "${file_path##*.}" != "webm" ]]; then
+        continue
+    fi
+
+    # Get file directory and base name
+    file_dir=$(dirname "$file_path")
+    file_name=$(basename "$file_path" .webm)
+
+    # Generate unique output filename
+    output_path="$file_dir/$file_name.mp4"
+    counter=1
+    while [ -f "$output_path" ]; do
+        output_path="$file_dir/${file_name}_${counter}.mp4"
+        ((counter++))
+    done
+
+    # Convert using ffmpeg with good quality settings
+    # -vf "scale=...": Ensure dimensions are even numbers (required by H.264)
+    # -c:v libx264: Use H.264 codec for video
+    # -crf 23: Constant Rate Factor (18-28 is good, 23 is default, lower = better quality)
+    # -preset medium: Encoding speed (faster = larger file, slower = smaller file)
+    # -r 30: Set frame rate to 30 fps (standard for screen recordings)
+    # -pix_fmt yuv420p: Pixel format for maximum compatibility
+    # -movflags +faststart: Move metadata to beginning (critical for WhatsApp/streaming)
+    # -max_muxing_queue_size: Prevent buffering issues during conversion
+    if ffmpeg -i "$file_path" -vf "scale=trunc(iw/2)*2:trunc(ih/2)*2" -c:v libx264 -crf 23 -preset medium -r 30 -pix_fmt yuv420p -movflags +faststart -max_muxing_queue_size 9999 "$output_path" -y -loglevel error 2>/dev/null; then
+        ((successful++))
+    else
+        ((failed++))
+        # Log error to a file
+        echo "[$(date '+%Y-%m-%d %H:%M:%S')] Failed to convert: $file_path" >> "$HOME/.webm-converter-errors.log"
+    fi
+done
+
+# Send completion notification
+if [ $failed -eq 0 ]; then
+    if [ $successful -eq 1 ]; then
+        notify-send "Conversion Complete" "1 file converted successfully!" -i emblem-default
+    else
+        notify-send "Conversion Complete" "$successful files converted successfully!" -i emblem-default
+    fi
+else
+    if [ $successful -eq 0 ]; then
+        notify-send "Conversion Failed" "All conversions failed. Check ~/.webm-converter-errors.log" -u critical -i dialog-error
+    else
+        notify-send "Conversion Finished" "$successful succeeded, $failed failed. Check ~/.webm-converter-errors.log" -u normal -i dialog-warning
+    fi
+fi
+
+exit 0
